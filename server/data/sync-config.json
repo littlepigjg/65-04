@@ -9,5 +9,31 @@
     "*.log"
   ],
   "autoResolve": false,
-  "conflictStrategy": "manual"
+  "conflictStrategy": "manual",
+  "priorityRules": [
+    { "pattern": "*.conf", "priority": "high", "description": "配置文件" },
+    { "pattern": "*.config.*", "priority": "high", "description": "配置文件" },
+    { "pattern": "*.db", "priority": "high", "description": "数据库文件" },
+    { "pattern": "*.sqlite", "priority": "high", "description": "数据库文件" },
+    { "pattern": "*.json", "priority": "high", "description": "JSON配置文件" },
+    { "pattern": "*.yaml", "priority": "high", "description": "YAML配置文件" },
+    { "pattern": "*.yml", "priority": "high", "description": "YAML配置文件" },
+    { "pattern": "*.env", "priority": "high", "description": "环境变量文件" },
+    { "pattern": "*.doc", "priority": "normal", "description": "文档文件" },
+    { "pattern": "*.docx", "priority": "normal", "description": "文档文件" },
+    { "pattern": "*.pdf", "priority": "normal", "description": "文档文件" },
+    { "pattern": "*.xls", "priority": "normal", "description": "表格文件" },
+    { "pattern": "*.xlsx", "priority": "normal", "description": "表格文件" },
+    { "pattern": "*.txt", "priority": "normal", "description": "文本文件" },
+    { "pattern": "*.tmp", "priority": "low", "description": "临时文件" },
+    { "pattern": "*.temp", "priority": "low", "description": "临时文件" },
+    { "pattern": "*.log", "priority": "low", "description": "日志文件" },
+    { "pattern": "*.cache", "priority": "low", "description": "缓存文件" }
+  ],
+  "priorityBatchConfig": {
+    "normalBatchSize": 5,
+    "lowBatchSize": 10,
+    "normalBatchDelayMs": 3000,
+    "lowBatchDelayMs": 5000
+  }
 }

@@ -12,6 +12,15 @@ router.get('/status', async (req, res) => {
   }
 });
 
+router.get('/queue-status', (req, res) => {
+  try {
+    const queueStatus = syncEngine.getQueueStatus();
+    res.json(queueStatus);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 router.post('/start', async (req, res) => {
   try {
     await syncEngine.start();

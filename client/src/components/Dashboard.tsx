@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { syncApi, recordsApi } from '../api';
-import { SyncStatus, SyncRecord } from '../types';
+import { SyncStatus, SyncRecord, PriorityQueueStatus } from '../types';
 
 interface DashboardProps {
   status: SyncStatus | null;
@@ -16,6 +16,12 @@ function formatFileSize(bytes: number): string {
   if (bytes < 1024) return bytes + ' B';
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function formatDuration(ms: number): string {
+  if (ms < 1000) return ms + 'ms';
+  if (ms < 60000) return (ms / 1000).toFixed(1) + '秒';
+  return (ms / 60000).toFixed(1) + '分钟';
 }
 
 function getActionLabel(action: string): string {
@@ -46,9 +52,19 @@ function getStatusBadge(status: string): string {
   return map[status] || status;
 }
 
+function getPriorityColor(priority: string): string {
+  switch (priority) {
+    case 'high': return '#e53e3e';
+    case 'normal': return '#dd6b20';
+    case 'low': return '#38a169';
+    default: return '#a0aec0';
+  }
+}
+
 export default function Dashboard({ status }: DashboardProps) {
   const [localStatus, setLocalStatus] = useState<SyncStatus | null>(status);
   const [records, setRecords] = useState<SyncRecord[]>([]);
+  const [queueStatus, setQueueStatus] = useState<PriorityQueueStatus | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -63,12 +79,14 @@ export default function Dashboard({ status }: DashboardProps) {
 
   async function loadData() {
     try {
-      const [statusData, recordsData] = await Promise.all([
+      const [statusData, recordsData, queueData] = await Promise.all([
         syncApi.getStatus(),
-        recordsApi.getRecent(20)
+        recordsApi.getRecent(20),
+        syncApi.getQueueStatus()
       ]);
       setLocalStatus(statusData);
       setRecords(recordsData);
+      setQueueStatus(queueData);
     } finally {
       setLoading(false);
     }
@@ -169,6 +187,46 @@ export default function Dashboard({ status }: DashboardProps) {
           />
         </div>
       </div>
+
+      {queueStatus && (
+        <div className="card">
+          <div className="card-header">
+            <h2>优先级队列状态</h2>
+            <button className="btn btn-secondary" onClick={loadData}>
+              🔄 刷新
+            </button>
+          </div>
+
+          <div className="status-grid">
+            {queueStatus.levels.map((level) => (
+              <div
+                key={level.priority}
+                className={`status-card ${level.count > 0 ? (level.priority === 'high' ? 'danger' : level.priority === 'normal' ? 'warning' : '') : ''}`}
+              >
+                <div className="label" style={{ color: getPriorityColor(level.priority) }}>
+                  {level.label}
+                </div>
+                <div className="value">{level.count}</div>
+                <div className="subtext">
+                  {level.count > 0
+                    ? `最长等待 ${formatDuration(level.oldestEntryAge)}`
+                    : '无积压'}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ padding: '12px', background: '#f7fafc', borderRadius: '8px', marginTop: '12px' }}>
+            <h4 style={{ marginBottom: '8px', color: '#4a5568' }}>批量处理配置</h4>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '13px', color: '#718096' }}>
+              <div>普通优先级批量大小: <strong>{queueStatus.batchConfig.normalBatchSize}</strong></div>
+              <div>低优先级批量大小: <strong>{queueStatus.batchConfig.lowBatchSize}</strong></div>
+              <div>普通优先级批量延迟: <strong>{formatDuration(queueStatus.batchConfig.normalBatchDelayMs)}</strong></div>
+              <div>低优先级批量延迟: <strong>{formatDuration(queueStatus.batchConfig.lowBatchDelayMs)}</strong></div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="card">
         <div className="card-header">

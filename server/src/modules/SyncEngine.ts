@@ -1,7 +1,7 @@
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { EventEmitter } from 'events';
-import { FileState, SyncRecord, SyncStatus, SyncConfig } from '../types';
+import { FileState, SyncRecord, SyncStatus, SyncConfig, PriorityQueueStatus } from '../types';
 import { getConfig, addSyncRecord, resolveConflict as resolveConflictStorage, getSyncRecords } from '../utils/storage';
 import { getFileState, walkDirectory, isIgnored, readTextFile } from '../utils/file';
 import { ConflictDetector } from './ConflictDetector';
@@ -9,34 +9,51 @@ import { FileWatcher, FileChangeEvent, fileWatcher } from './FileWatcher';
 import { syncStateManager } from './SyncStateManager';
 import { FileSyncer } from './FileSyncer';
 import { StateRecovery } from './StateRecovery';
+import { PriorityQueue, priorityQueue } from './PriorityQueue';
 
 export class SyncEngine extends EventEmitter {
   private isRunning = false;
   private syncTimer: NodeJS.Timeout | null = null;
-  private pendingChanges: FileChangeEvent[] = [];
+  private highPriorityProcessing = false;
+  private normalBatchProcessing = false;
+  private lowBatchProcessing = false;
 
   async start(): Promise<void> {
     if (this.isRunning) return;
 
     this.isRunning = true;
 
+    const config = await getConfig();
+    priorityQueue.configure(config);
+
     fileWatcher.on('change', (event: FileChangeEvent) => {
-      this.pendingChanges.push(event);
+      priorityQueue.enqueue(event);
       this.emit('fileChange', event);
+    });
+
+    priorityQueue.on('highPriorityReady', () => {
+      this.processHighPriority();
+    });
+
+    priorityQueue.on('normalBatchReady', () => {
+      this.processNormalBatch();
+    });
+
+    priorityQueue.on('lowBatchReady', () => {
+      this.processLowBatch();
     });
 
     await fileWatcher.start();
 
-    const config = await getConfig();
     this.syncTimer = setInterval(() => {
-      if (this.pendingChanges.length > 0) {
-        this.sync();
+      if (priorityQueue.getTotalCount() > 0) {
+        this.syncFromQueue();
       }
     }, config.syncInterval);
 
     await this.initialSync();
 
-    console.log('[SyncEngine] Started');
+    console.log('[SyncEngine] Started with priority scheduling');
     this.emit('statusChange', await this.getStatus());
   }
 
@@ -48,6 +65,8 @@ export class SyncEngine extends EventEmitter {
       this.syncTimer = null;
     }
 
+    priorityQueue.clearTimers();
+    priorityQueue.removeAllListeners();
     await fileWatcher.stop();
     fileWatcher.removeAllListeners('change');
 
@@ -192,12 +211,75 @@ export class SyncEngine extends EventEmitter {
   }
 
   async sync(): Promise<void> {
-    if (this.pendingChanges.length === 0) return;
+    await this.syncFromQueue();
+  }
 
-    const changes = [...this.pendingChanges];
-    this.pendingChanges = [];
+  private async processHighPriority(): Promise<void> {
+    if (this.highPriorityProcessing) return;
+    this.highPriorityProcessing = true;
 
-    console.log(`[SyncEngine] Processing ${changes.length} changes...`);
+    try {
+      const entries = priorityQueue.dequeueHighPriority();
+      if (entries.length === 0) return;
+
+      console.log(`[SyncEngine] Processing ${entries.length} high-priority changes immediately...`);
+
+      const changes = entries.map(e => e.event);
+      await this.processChanges(changes);
+    } finally {
+      this.highPriorityProcessing = false;
+    }
+  }
+
+  private async processNormalBatch(): Promise<void> {
+    if (this.normalBatchProcessing) return;
+    this.normalBatchProcessing = true;
+
+    try {
+      const entries = priorityQueue.dequeueNormalBatch();
+      if (entries.length === 0) return;
+
+      console.log(`[SyncEngine] Processing ${entries.length} normal-priority changes in batch...`);
+
+      const changes = entries.map(e => e.event);
+      await this.processChanges(changes);
+    } finally {
+      this.normalBatchProcessing = false;
+    }
+  }
+
+  private async processLowBatch(): Promise<void> {
+    if (this.lowBatchProcessing) return;
+    this.lowBatchProcessing = true;
+
+    try {
+      const entries = priorityQueue.dequeueLowBatch();
+      if (entries.length === 0) return;
+
+      console.log(`[SyncEngine] Processing ${entries.length} low-priority changes in batch...`);
+
+      const changes = entries.map(e => e.event);
+      await this.processChanges(changes);
+    } finally {
+      this.lowBatchProcessing = false;
+    }
+  }
+
+  private async syncFromQueue(): Promise<void> {
+    const total = priorityQueue.getTotalCount();
+    if (total === 0) return;
+
+    const entries = priorityQueue.dequeueBatch(50);
+    if (entries.length === 0) return;
+
+    console.log(`[SyncEngine] Processing ${entries.length} queued changes (high=${entries.filter(e => e.priority === 'high').length}, normal=${entries.filter(e => e.priority === 'normal').length}, low=${entries.filter(e => e.priority === 'low').length})...`);
+
+    const changes = entries.map(e => e.event);
+    await this.processChanges(changes);
+  }
+
+  private async processChanges(changes: FileChangeEvent[]): Promise<void> {
+    if (changes.length === 0) return;
 
     const config = await getConfig();
     const syncState = await syncStateManager.getState();
@@ -373,9 +455,7 @@ export class SyncEngine extends EventEmitter {
   }
 
   private clearPendingChangesForPath(filePath: string): void {
-    const beforeCount = this.pendingChanges.length;
-    this.pendingChanges = this.pendingChanges.filter(c => c.path !== filePath);
-    const removed = beforeCount - this.pendingChanges.length;
+    const removed = priorityQueue.removeByPath(filePath);
     if (removed > 0) {
       console.log(`[SyncEngine] Cleared ${removed} pending changes for ${filePath}`);
     }
@@ -392,11 +472,15 @@ export class SyncEngine extends EventEmitter {
       sourceDir: config.sourceDir,
       targetDir: config.targetDir,
       lastSyncTime: state.lastSyncTime,
-      pendingSyncCount: this.pendingChanges.length,
+      pendingSyncCount: priorityQueue.getTotalCount(),
       conflictCount: conflicts.length,
       totalFiles: Object.keys(state.files).length,
       recentRecords: records.slice(0, 10)
     };
+  }
+
+  getQueueStatus(): PriorityQueueStatus {
+    return priorityQueue.getStatus();
   }
 
   async getFileContent(version: 'source' | 'target', filePath: string): Promise<string> {
@@ -406,11 +490,11 @@ export class SyncEngine extends EventEmitter {
   }
 
   getPendingChangesCount(): number {
-    return this.pendingChanges.length;
+    return priorityQueue.getTotalCount();
   }
 
   clearPendingChanges(): void {
-    this.pendingChanges = [];
+    priorityQueue.clear();
   }
 }
 

@@ -1,3 +1,29 @@
+export type PriorityLevel = 'high' | 'normal' | 'low' | 'ignore';
+
+export interface PriorityRule {
+  pattern: string;
+  priority: PriorityLevel;
+  description?: string;
+}
+
+export interface PriorityLevelStatus {
+  priority: PriorityLevel;
+  count: number;
+  oldestEntryAge: number;
+  label: string;
+}
+
+export interface PriorityQueueStatus {
+  totalPending: number;
+  levels: PriorityLevelStatus[];
+  batchConfig: {
+    normalBatchSize: number;
+    lowBatchSize: number;
+    normalBatchDelayMs: number;
+    lowBatchDelayMs: number;
+  };
+}
+
 export interface SyncConfig {
   sourceDir: string;
   targetDir: string;
@@ -5,6 +31,13 @@ export interface SyncConfig {
   ignoredPatterns: string[];
   autoResolve: boolean;
   conflictStrategy: 'latest' | 'source' | 'target' | 'manual';
+  priorityRules: PriorityRule[];
+  priorityBatchConfig: {
+    normalBatchSize: number;
+    lowBatchSize: number;
+    normalBatchDelayMs: number;
+    lowBatchDelayMs: number;
+  };
 }
 
 export interface FileState {

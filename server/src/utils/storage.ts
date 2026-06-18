@@ -1,12 +1,33 @@
 import fs from 'fs-extra';
 import path from 'path';
-import { SyncConfig, SyncState, SyncRecord, ConflictFile } from '../types';
+import { SyncConfig, SyncState, SyncRecord, ConflictFile, PriorityRule } from '../types';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const CONFIG_FILE = path.join(DATA_DIR, 'sync-config.json');
 const STATE_FILE = path.join(DATA_DIR, 'sync-state.json');
 const RECORDS_FILE = path.join(DATA_DIR, 'sync-records.json');
 const CONFLICTS_FILE = path.join(DATA_DIR, 'conflicts.json');
+
+const DEFAULT_PRIORITY_RULES: PriorityRule[] = [
+  { pattern: '*.conf', priority: 'high', description: '配置文件' },
+  { pattern: '*.config.*', priority: 'high', description: '配置文件' },
+  { pattern: '*.db', priority: 'high', description: '数据库文件' },
+  { pattern: '*.sqlite', priority: 'high', description: '数据库文件' },
+  { pattern: '*.json', priority: 'high', description: 'JSON配置文件' },
+  { pattern: '*.yaml', priority: 'high', description: 'YAML配置文件' },
+  { pattern: '*.yml', priority: 'high', description: 'YAML配置文件' },
+  { pattern: '*.env', priority: 'high', description: '环境变量文件' },
+  { pattern: '*.doc', priority: 'normal', description: '文档文件' },
+  { pattern: '*.docx', priority: 'normal', description: '文档文件' },
+  { pattern: '*.pdf', priority: 'normal', description: '文档文件' },
+  { pattern: '*.xls', priority: 'normal', description: '表格文件' },
+  { pattern: '*.xlsx', priority: 'normal', description: '表格文件' },
+  { pattern: '*.txt', priority: 'normal', description: '文本文件' },
+  { pattern: '*.tmp', priority: 'low', description: '临时文件' },
+  { pattern: '*.temp', priority: 'low', description: '临时文件' },
+  { pattern: '*.log', priority: 'low', description: '日志文件' },
+  { pattern: '*.cache', priority: 'low', description: '缓存文件' },
+];
 
 export async function initStorage(): Promise<void> {
   await fs.ensureDir(DATA_DIR);
@@ -18,9 +39,37 @@ export async function initStorage(): Promise<void> {
       syncInterval: 5000,
       ignoredPatterns: ['node_modules', '.git', '*.tmp', '*.log'],
       autoResolve: false,
-      conflictStrategy: 'manual'
+      conflictStrategy: 'manual',
+      priorityRules: DEFAULT_PRIORITY_RULES,
+      priorityBatchConfig: {
+        normalBatchSize: 5,
+        lowBatchSize: 10,
+        normalBatchDelayMs: 3000,
+        lowBatchDelayMs: 5000,
+      }
     };
     await fs.writeJson(CONFIG_FILE, defaultConfig, { spaces: 2 });
+  } else {
+    const existingConfig = await fs.readJson(CONFIG_FILE);
+    let needsUpdate = false;
+
+    if (!existingConfig.priorityRules) {
+      existingConfig.priorityRules = DEFAULT_PRIORITY_RULES;
+      needsUpdate = true;
+    }
+    if (!existingConfig.priorityBatchConfig) {
+      existingConfig.priorityBatchConfig = {
+        normalBatchSize: 5,
+        lowBatchSize: 10,
+        normalBatchDelayMs: 3000,
+        lowBatchDelayMs: 5000,
+      };
+      needsUpdate = true;
+    }
+
+    if (needsUpdate) {
+      await fs.writeJson(CONFIG_FILE, existingConfig, { spaces: 2 });
+    }
   }
 
   if (!await fs.pathExists(STATE_FILE)) {

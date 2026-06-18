@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { SyncConfig, SyncStatus, SyncRecord, ConflictFile, ConflictDiff } from './types';
+import { SyncConfig, SyncStatus, SyncRecord, ConflictFile, ConflictDiff, PriorityQueueStatus } from './types';
 
 const api = axios.create({
   baseURL: '/api',
@@ -14,6 +14,7 @@ export const configApi = {
 
 export const syncApi = {
   getStatus: () => api.get<SyncStatus>('/sync/status').then(r => r.data),
+  getQueueStatus: () => api.get<PriorityQueueStatus>('/sync/queue-status').then(r => r.data),
   start: () => api.post<SyncStatus>('/sync/start').then(r => r.data),
   stop: () => api.post<SyncStatus>('/sync/stop').then(r => r.data),
   syncNow: () => api.post<SyncStatus>('/sync/sync').then(r => r.data)
